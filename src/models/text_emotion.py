@@ -17,6 +17,20 @@ from src.utils.logger import EmotionResult
 from src.utils.data_processing import preprocess_text
 import os
 
+try:
+    from textblob import TextBlob
+    TEXTBLOB_AVAILABLE = True
+except:
+    TEXTBLOB_AVAILABLE = False
+
+try:
+    from nltk.sentiment import SentimentIntensityAnalyzer
+    import nltk
+    nltk.download('vader_lexicon', quiet=True)
+    VADER_AVAILABLE = True
+except:
+    VADER_AVAILABLE = False
+
 class TextEmotionAnalyzer:
     """
     Text-based emotion analysis using transformer models.
@@ -54,16 +68,120 @@ class TextEmotionAnalyzer:
         except Exception as e:
             print(f"Error loading model: {e}")
             print("Using fallback emotion classifier...")
+    
+    def _predict_sentiment_based(self, text: str) -> EmotionResult:
+        """Predict emotion using sentiment analysis (fallback when transformers unavailable)."""
+        emotion_probs = {}
+        
+        # Try VADER sentiment analysis first
+        if VADER_AVAILABLE:
             try:
-                # Fallback to a lighter model
-                self.model = pipeline(
-                    "text-classification",
-                    model="j-hartmann/emotion-english-distilroberta-base",
-                    device=-1
-                )
-            except Exception as e2:
-                print(f"Error loading fallback model: {e2}")
-                self.model = None
+                sia = SentimentIntensityAnalyzer()
+                sentiment_scores = sia.polarity_scores(text)
+                compound = sentiment_scores['compound']  # Range: -1 to 1
+                
+                # Map sentiment to emotions
+                if compound > 0.5:
+                    emotion_probs = {
+                        "joy": 0.5,
+                        "surprise": 0.2,
+                        "sadness": 0.05,
+                        "anger": 0.05,
+                        "fear": 0.05,
+                        "disgust": 0.05,
+                        "neutral": 0.05
+                    }
+                elif compound > 0.1:
+                    emotion_probs = {
+                        "joy": 0.3,
+                        "surprise": 0.15,
+                        "sadness": 0.1,
+                        "anger": 0.1,
+                        "fear": 0.1,
+                        "disgust": 0.1,
+                        "neutral": 0.15
+                    }
+                elif compound < -0.5:
+                    emotion_probs = {
+                        "sadness": 0.35,
+                        "anger": 0.3,
+                        "disgust": 0.15,
+                        "fear": 0.1,
+                        "joy": 0.05,
+                        "surprise": 0.03,
+                        "neutral": 0.02
+                    }
+                elif compound < -0.1:
+                    emotion_probs = {
+                        "sadness": 0.25,
+                        "anger": 0.2,
+                        "disgust": 0.15,
+                        "fear": 0.1,
+                        "neutral": 0.2,
+                        "joy": 0.05,
+                        "surprise": 0.05
+                    }
+                else:
+                    emotion_probs = {e: 1.0/len(self.EMOTIONS) for e in self.EMOTIONS}
+                
+                primary_emotion = max(emotion_probs, key=emotion_probs.get)
+                confidence = emotion_probs[primary_emotion]
+                return EmotionResult(primary_emotion, confidence, emotion_probs)
+            except Exception as e:
+                print(f"VADER analysis error: {e}")
+        
+        # Try TextBlob as backup
+        if TEXTBLOB_AVAILABLE:
+            try:
+                blob = TextBlob(text)
+                polarity = blob.sentiment.polarity  # Range: -1 to 1
+                
+                if polarity > 0.5:
+                    primary_emotion = "joy"
+                    emotion_probs = {"joy": 0.5, "neutral": 0.2, "surprise": 0.15, "sadness": 0.05, "anger": 0.05, "fear": 0.03, "disgust": 0.02}
+                elif polarity > 0.1:
+                    primary_emotion = "neutral"
+                    emotion_probs = {"neutral": 0.4, "joy": 0.3, "surprise": 0.15, "sadness": 0.08, "anger": 0.05, "fear": 0.01, "disgust": 0.01}
+                elif polarity < -0.5:
+                    primary_emotion = "sadness"
+                    emotion_probs = {"sadness": 0.4, "anger": 0.3, "disgust": 0.15, "fear": 0.08, "neutral": 0.05, "joy": 0.01, "surprise": 0.01}
+                else:
+                    primary_emotion = "neutral"
+                    emotion_probs = {e: 1.0/len(self.EMOTIONS) for e in self.EMOTIONS}
+                
+                confidence = emotion_probs[primary_emotion]
+                return EmotionResult(primary_emotion, confidence, emotion_probs)
+            except Exception as e:
+                print(f"TextBlob analysis error: {e}")
+        
+        # Fallback to keyword-based analysis
+        text_lower = text.lower()
+        
+        # Define emotion keywords
+        emotion_keywords = {
+            "joy": ["happy", "joy", "love", "excellent", "wonderful", "great", "amazing", "awesome", "fantastic", "brilliant"],
+            "sadness": ["sad", "unhappy", "depressed", "miserable", "sorry", "grief", "lonely", "hurt", "down", "blue"],
+            "anger": ["angry", "furious", "rage", "hate", "mad", "irritated", "annoyed", "upset", "livid", "outraged"],
+            "fear": ["fear", "afraid", "scared", "terrified", "anxious", "nervous", "worried", "panic", "dread"],
+            "disgust": ["disgusting", "yuck", "gross", "horrible", "awful", "vile", "sick", "despise", "repulsive"],
+            "surprise": ["surprised", "amazing", "wow", "astonished", "shocked", "stunned", "unexpected", "incredible"],
+            "neutral": ["okay", "fine", "normal", "regular", "usual", "average", "standard"]
+        }
+        
+        emotion_scores = {e: 0 for e in self.EMOTIONS}
+        for emotion, keywords in emotion_keywords.items():
+            for keyword in keywords:
+                emotion_scores[emotion] += text_lower.count(keyword)
+        
+        total_matches = sum(emotion_scores.values())
+        if total_matches > 0:
+            emotion_probs = {e: max(0.05, v / total_matches) for e, v in emotion_scores.items()}
+        else:
+            emotion_probs = {e: 1.0/len(self.EMOTIONS) for e in self.EMOTIONS}
+        
+        primary_emotion = max(emotion_probs, key=emotion_probs.get)
+        confidence = emotion_probs[primary_emotion]
+        return EmotionResult(primary_emotion, confidence, emotion_probs)
     
     def predict(self, text: str) -> EmotionResult:
         """
@@ -85,40 +203,38 @@ class TextEmotionAnalyzer:
             return EmotionResult("neutral", 0.0, {e: 0.0 for e in self.EMOTIONS})
         
         try:
-            if self.model is None:
-                return EmotionResult("neutral", 0.5, {e: 1.0/len(self.EMOTIONS) for e in self.EMOTIONS})
-            
-            # Get predictions from model
-            predictions = self.model(text)
-            
-            # Handle different output formats
-            emotion_probs = {}
-            primary_emotion = "neutral"
-            primary_confidence = 0.0
-            
-            if isinstance(predictions, list) and len(predictions) > 0:
-                for pred in predictions:
-                    label = pred.get('label', 'neutral').lower()
-                    score = float(pred.get('score', 0.0))
-                    
-                    # Map to unified emotion set
-                    mapped_emotion = self._map_emotion(label)
-                    emotion_probs[mapped_emotion] = score
-                    
-                    if score > primary_confidence:
-                        primary_emotion = mapped_emotion
-                        primary_confidence = score
-            
-            # Ensure all emotions have a probability
-            for emotion in self.EMOTIONS:
-                if emotion not in emotion_probs:
-                    emotion_probs[emotion] = 0.0
-            
-            return EmotionResult(primary_emotion, primary_confidence, emotion_probs)
+            # Try transformer model first
+            if self.model is not None and TRANSFORMERS_AVAILABLE:
+                predictions = self.model(text)
+                
+                emotion_probs = {}
+                primary_emotion = "neutral"
+                primary_confidence = 0.0
+                
+                if isinstance(predictions, list) and len(predictions) > 0:
+                    for pred in predictions:
+                        label = pred.get('label', 'neutral').lower()
+                        score = float(pred.get('score', 0.0))
+                        
+                        mapped_emotion = self._map_emotion(label)
+                        emotion_probs[mapped_emotion] = score
+                        
+                        if score > primary_confidence:
+                            primary_emotion = mapped_emotion
+                            primary_confidence = score
+                
+                for emotion in self.EMOTIONS:
+                    if emotion not in emotion_probs:
+                        emotion_probs[emotion] = 0.0
+                
+                return EmotionResult(primary_emotion, primary_confidence, emotion_probs)
+            else:
+                # Use sentiment-based fallback
+                return self._predict_sentiment_based(text)
         
         except Exception as e:
-            print(f"Error during prediction: {e}")
-            return EmotionResult("neutral", 0.5, {e: 1.0/len(self.EMOTIONS) for e in self.EMOTIONS})
+            print(f"Error during prediction: {e}, using sentiment fallback")
+            return self._predict_sentiment_based(text)
     
     def predict_batch(self, texts: list) -> list:
         """

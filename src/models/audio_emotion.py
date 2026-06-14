@@ -38,14 +38,38 @@ class AudioEmotionRecognizer:
     
     def _initialize_model(self):
         """Initialize or load the emotion recognition model."""
-        try:
-            if TENSORFLOW_AVAILABLE and self.model_path and os.path.exists(self.model_path):
-                self.model = tf.keras.models.load_model(self.model_path)
-            else:
+        # Try to load trained model first
+        trained_model_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 
+                                         "data/trained_models/audio_emotion_trained.h5")
+        
+        if TENSORFLOW_AVAILABLE:
+            # Try custom path
+            if self.model_path and os.path.exists(self.model_path):
+                try:
+                    self.model = tf.keras.models.load_model(self.model_path)
+                    print(f"✅ Loaded custom audio model from {self.model_path}")
+                    return
+                except Exception as e:
+                    print(f"Error loading custom model: {e}")
+            
+            # Try trained model
+            if os.path.exists(trained_model_path):
+                try:
+                    self.model = tf.keras.models.load_model(trained_model_path)
+                    print(f"✅ Loaded pre-trained audio model from {trained_model_path}")
+                    return
+                except Exception as e:
+                    print(f"Error loading trained model: {e}")
+            
+            # Build fresh model
+            try:
                 self.model = self._build_model()
-        except Exception as e:
-            print(f"Error initializing model: {e}")
-            self.model = self._build_model()
+                print("✅ Built fresh audio emotion model")
+                return
+            except Exception as e:
+                print(f"Error building model: {e}")
+        else:
+            print("⚠️  TensorFlow not available, using feature-based fallback")
     
     def _build_model(self):
         """Build a neural network for emotion recognition from audio."""
@@ -163,6 +187,64 @@ class AudioEmotionRecognizer:
         
         return np.array(features, dtype='float32')
     
+    def _predict_emotion_from_features(self, features: np.ndarray) -> dict:
+        """Predict emotion based on audio features using heuristics."""
+        try:
+            # Features are: MFCC (26) + ZCR (2) + Spectral (6) + RMS (2) + Chroma (2) + Tempogram (1) + Others (162)
+            # Use key features for emotion detection
+            
+            # MFCC mean and std (indices 0-12 mean, 13-25 std)
+            mfcc_energy = np.mean(features[0:13])
+            mfcc_variance = np.mean(features[13:26])
+            
+            # Zero crossing rate (indices 26-27)
+            zcr_mean = features[26]
+            
+            # Spectral features
+            spec_centroid = features[28] if len(features) > 28 else 0.5
+            
+            # RMS energy (indices 30-31)
+            rms_energy = features[30] if len(features) > 30 else 0.5
+            
+            # Emotion heuristics based on acoustic properties
+            emotion_scores = {}
+            
+            # Happy: High pitch (high MFCC), high energy, high variation
+            emotion_scores["Happy"] = (mfcc_energy * 0.4 + mfcc_variance * 0.3 + rms_energy * 0.3) * 1.2
+            
+            # Sad: Low pitch (low MFCC), low energy, smooth (low variation)
+            emotion_scores["Sad"] = (1 - mfcc_energy) * 0.4 + (1 - mfcc_variance) * 0.3 + (1 - rms_energy) * 0.3
+            
+            # Angry: High pitch variation, high energy, high ZCR
+            emotion_scores["Angry"] = (mfcc_variance * 0.3 + zcr_mean * 0.4 + rms_energy * 0.3) * 1.3
+            
+            # Calm: Moderate pitch, low energy, smooth
+            emotion_scores["Calm"] = (1 - mfcc_variance) * 0.5 + (1 - rms_energy) * 0.5
+            
+            # Neutral: Moderate values
+            emotion_scores["Neutral"] = 0.5
+            
+            # Surprised: High pitch, sudden energy changes
+            emotion_scores["Surprised"] = (mfcc_energy * 0.3 + mfcc_variance * 0.4 + zcr_mean * 0.3) * 1.1
+            
+            # Disgust: Low pitch, moderate energy, irregular pattern
+            emotion_scores["Disgust"] = (1 - mfcc_energy) * 0.3 + mfcc_variance * 0.4 + zcr_mean * 0.3
+            
+            # Fear: Very high pitch variation, high ZCR, variable energy
+            emotion_scores["Fear"] = (mfcc_variance * 0.5 + zcr_mean * 0.3 + abs(rms_energy - 0.5) * 0.2) * 1.2
+            
+            # Normalize to probabilities
+            total = sum(emotion_scores.values())
+            if total > 0:
+                emotion_scores = {e: max(0.05, v / total) for e, v in emotion_scores.items()}
+            else:
+                emotion_scores = {e: 1.0 / len(self.EMOTIONS) for e in self.EMOTIONS}
+            
+            return emotion_scores
+        except Exception as e:
+            print(f"Error in feature-based prediction: {e}")
+            return {e: 1.0 / len(self.EMOTIONS) for e in self.EMOTIONS}
+    
     def predict(self, audio_data: np.ndarray, sr: int = None) -> EmotionResult:
         """
         Predict emotion from audio data.
@@ -174,19 +256,29 @@ class AudioEmotionRecognizer:
         Returns:
             EmotionResult with predicted emotion and probabilities
         """
-        if self.model is None:
+        if audio_data is None or len(audio_data) == 0:
             return EmotionResult("Unknown", 0.5, {e: 1.0/len(self.EMOTIONS) for e in self.EMOTIONS})
         
         try:
             # Extract features
             features = self.extract_features(audio_data, sr)
-            features = features.reshape(1, -1)
             
-            # Predict
-            predictions = self.model.predict(features, verbose=0)[0]
+            # Predict using feature-based heuristics
+            if self.model and hasattr(self.model, 'is_trained') and self.model.is_trained:
+                features_reshaped = features.reshape(1, -1)
+                predictions = self.model.predict(features_reshaped, verbose=0)[0]
+            else:
+                # Use heuristic-based prediction
+                emotion_scores = self._predict_emotion_from_features(features)
+                predictions = np.array([emotion_scores.get(e, 0.1) for e in self.EMOTIONS])
         except Exception as e:
             print(f"Error in prediction: {e}")
-            predictions = np.ones(len(self.EMOTIONS)) / len(self.EMOTIONS)
+            emotion_scores = {e: 1.0 / len(self.EMOTIONS) for e in self.EMOTIONS}
+            predictions = np.array([emotion_scores.get(e, 0.1) for e in self.EMOTIONS])
+        
+        # Ensure valid probabilities
+        predictions = np.maximum(predictions, 0.05)
+        predictions = predictions / predictions.sum()
         
         emotion_probs = {emotion: float(prob) for emotion, prob in zip(self.EMOTIONS, predictions)}
         emotion = self.EMOTIONS[np.argmax(predictions)]
