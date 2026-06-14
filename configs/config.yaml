@@ -1,0 +1,102 @@
+# Main Configuration File for Multimodal Emotion Recognition System
+
+# Facial Emotion Recognition Settings
+facial:
+  enabled: true
+  model_name: "fer2013"
+  confidence_threshold: 0.5
+  emotions: ["Angry", "Disgust", "Fear", "Happy", "Neutral", "Sad", "Surprised"]
+  camera_id: 0
+  frame_rate: 30
+  face_detection_confidence: 0.5
+  max_faces: 5
+
+# Audio Emotion Recognition Settings
+audio:
+  enabled: true
+  model_name: "wav2vec2"
+  sample_rate: 16000
+  chunk_duration: 1.0 # seconds
+  confidence_threshold: 0.5
+  emotions:
+    ["Happy", "Sad", "Angry", "Neutral", "Calm", "Surprised", "Disgust", "Fear"]
+  device_index: 0 # Default microphone
+  mfcc_features: 13
+  n_fft: 2048
+
+# Text Emotion Analysis Settings
+text:
+  enabled: true
+  model_name: "distilbert-emotion"
+  confidence_threshold: 0.5
+  emotions:
+    ["joy", "sadness", "anger", "fear", "surprise", "disgust", "neutral"]
+  max_text_length: 512
+  batch_size: 32
+
+# Emotion Fusion Settings
+fusion:
+  enabled: true
+  weights:
+    facial: 0.4
+    audio: 0.35
+    text: 0.25
+  smoothing: true
+  smoothing_window: 5 # Frames/samples
+  output_emotions:
+    ["Angry", "Disgust", "Fear", "Happy", "Neutral", "Sad", "Surprised"]
+  emotion_mapping: # Map different emotion sets to unified output
+    facial_happy: "Happy"
+    facial_sad: "Sad"
+    audio_happy: "Happy"
+    text_joy: "Happy"
+
+# GUI Settings
+gui:
+  window_title: "Real-Time Multimodal Emotion Recognition"
+  window_width: 1400
+  window_height: 900
+  theme: "dark"
+  show_statistics: true
+  show_confidence_bars: true
+  update_interval: 100 # milliseconds
+  log_results: true
+
+# Model Settings
+models:
+  download_pretrained: true
+  pretrained_models_dir: "./data/trained_models"
+  use_gpu: true # Set to false for CPU-only mode
+  device: "cuda" # or "cpu"
+  batch_size: 32
+  num_workers: 4
+
+# Recording Settings
+recording:
+  enabled: false
+  output_format: "mp4"
+  output_dir: "./data/outputs"
+  save_intermediate_results: false
+  fps: 30
+
+# Logging Settings
+logging:
+  level: "INFO" # DEBUG, INFO, WARNING, ERROR, CRITICAL
+  log_file: "./logs/emotion_recognition.log"
+  console_output: true
+  log_dir: "./logs"
+
+# Performance Settings
+performance:
+  max_frame_queue_size: 30
+  processing_threads: 4
+  cache_models: true
+  optimize_inference: true
+
+# Debug Settings
+debug:
+  enabled: false
+  show_fps: true
+  show_processing_time: true
+  save_debug_frames: false
+  debug_output_dir: "./debug"

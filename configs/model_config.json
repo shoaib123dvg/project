@@ -1,0 +1,56 @@
+{
+  "facial_emotion": {
+    "model_type": "CNN",
+    "pretrained": true,
+    "architecture": "VGG16 or EfficientNet",
+    "input_size": [48, 48, 3],
+    "num_classes": 7,
+    "data_augmentation": true,
+    "dropout_rate": 0.5,
+    "learning_rate": 0.001,
+    "batch_size": 32
+  },
+  "audio_emotion": {
+    "model_type": "Transformer",
+    "pretrained": true,
+    "architecture": "Wav2Vec2",
+    "sample_rate": 16000,
+    "max_duration": 10,
+    "num_classes": 8,
+    "feature_extractor": "MFCCs",
+    "learning_rate": 0.0001,
+    "batch_size": 16
+  },
+  "text_emotion": {
+    "model_type": "Transformer",
+    "pretrained": true,
+    "architecture": "DistilBERT",
+    "vocab_size": 30522,
+    "max_length": 512,
+    "num_classes": 7,
+    "learning_rate": 0.00005,
+    "batch_size": 32
+  },
+  "fusion_model": {
+    "type": "weighted_ensemble",
+    "fusion_strategy": "weighted_average",
+    "use_attention": false,
+    "weights_trainable": false,
+    "temperature_scaling": true
+  },
+  "training": {
+    "epochs": 50,
+    "early_stopping": true,
+    "early_stopping_patience": 10,
+    "validation_split": 0.2,
+    "optimizer": "adam",
+    "loss_function": "categorical_crossentropy",
+    "metrics": ["accuracy", "precision", "recall", "f1_score"]
+  },
+  "inference": {
+    "use_onnx": false,
+    "quantize_model": false,
+    "use_batch_processing": true,
+    "max_batch_size": 32
+  }
+}
